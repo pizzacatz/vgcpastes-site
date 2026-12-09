@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Champions M-D Team Explorer</title>
+<meta name="description" content="Fast, searchable explorer for every Pokémon Champions Regulation M-D team in the VGCPastes repository, with full team sheets.">
+<meta name="color-scheme" content="dark light">
+<link rel="preload" href="data/teams.json" as="fetch" crossorigin>
+<link rel="preconnect" href="https://play.pokemonshowdown.com">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='46' fill='%23e5484d'/><rect x='4' y='46' width='92' height='8' fill='%23111'/><circle cx='50' cy='50' r='14' fill='%23fff' stroke='%23111' stroke-width='8'/></svg>">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <h1><span class="dot"></span>Champions <b>M-D</b> Teams</h1>
+    <div class="search">
+      <input id="q" type="search" placeholder="Search teams, players, Pokémon, items, moves…  ( / )" autocomplete="off" spellcheck="false" list="suggest">
+      <datalist id="suggest"></datalist>
+    </div>
+  </div>
+  <div class="bar filters">
+    <div id="chips" class="chips" aria-label="Active filters"></div>
+    <label class="tog"><input type="checkbox" id="f-result"> Placed at event</label>
+    <label class="tog"><input type="checkbox" id="f-replica"> Replica code</label>
+    <label class="tog"><input type="checkbox" id="f-owner"> Owner's paste</label>
+    <label class="tog"><input type="checkbox" id="f-video"> Video</label>
+    <span class="grow"></span>
+    <label class="sort">Sort
+      <select id="sort">
+        <option value="new">Newest</option>
+        <option value="old">Oldest</option>
+        <option value="rank">Best placement</option>
+        <option value="likes">Most liked</option>
+        <option value="player">Player A–Z</option>
+      </select>
+    </label>
+    <button id="expand-all" class="ghost" title="Expand / collapse all visible team sheets">Expand all</button>
+    <button id="reset" class="ghost">Reset</button>
+  </div>
+</header>
+
+<main>
+  <details id="usage" class="usage">
+    <summary><span id="count">Loading…</span> <span class="hint">· Pokémon usage in results (click to filter)</span></summary>
+    <div id="usage-list" class="usage-list"></div>
+  </details>
+  <div id="list" class="list" aria-live="polite"></div>
+  <div id="more" class="more"></div>
+</main>
+
+<footer>
+  Data from the <a id="sheet-link" href="https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=1931060032" target="_blank" rel="noopener">VGCPastes Champions M-D repository</a>,
+  <a href="https://pokepast.es" target="_blank" rel="noopener">pokepast.es</a>, and linked posts · refreshed daily ·
+  <span id="updated"></span> · sprites © Pokémon Showdown · unofficial fan project
+</footer>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="app.js" defer></script>
+</body>
+</html>
