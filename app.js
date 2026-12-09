@@ -30,7 +30,7 @@
     TEAMS = data.teams.map(index);
     $('#count').textContent = `${TEAMS.length} teams`;
     const d = new Date(data.updated);
-    $('#updated').textContent = `updated ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+    $('#updated').textContent = `data last changed ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
     if (data.sheet) $('#sheet-link').href = data.sheet;
     buildSuggestions();
     readHash();

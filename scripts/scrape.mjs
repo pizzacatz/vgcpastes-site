@@ -400,8 +400,13 @@ async function main() {
   await pool(names, (n) => getSprite(n, cache), 8);
   const sprites = Object.fromEntries(names.map((n) => [n, cache.sprites[n]?.url || '']));
 
+  // Keep the previous timestamp when nothing changed, so daily runs with no
+  // new teams don't produce a commit.
+  let prev = null;
+  try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch { /* first run */ }
+  const same = prev && JSON.stringify({ s: prev.sprites, t: prev.teams }) === JSON.stringify({ s: sprites, t: teams });
   const out = {
-    updated: new Date().toISOString(),
+    updated: same ? prev.updated : new Date().toISOString(),
     sheet: SHEET_URL,
     count: teams.length,
     sprites,
