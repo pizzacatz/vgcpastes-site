@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Scrapes the VGCPastes "Champions M-D" repository sheet plus every linked
-// source (pokepast.es pastes, X/Twitter posts, YouTube videos) into
-// data/teams.json. Pastes, tweets, videos and sprite lookups are cached in
+// Scrapes every regulation tab of the VGCPastes repository sheet plus every
+// linked source (pokepast.es pastes, X/Twitter posts, YouTube videos) into
+// data/index.json + data/regs/<key>.json. Tabs are discovered automatically:
+// any tab with the repository layout (a "Team ID" + "Pokepaste" header) is
+// included, except the "Featured Teams" tabs, which duplicate rows. Pastes, tweets, videos and sprite lookups are cached in
 // data/cache.json so daily runs only fetch what is new.
 //
 // Zero dependencies — needs Node 18+ (global fetch).
@@ -12,13 +14,16 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = join(ROOT, 'data');
-const OUT = join(DATA_DIR, 'teams.json');
+const REGS_DIR = join(DATA_DIR, 'regs');
+const INDEX = join(DATA_DIR, 'index.json');
 const CACHE = join(DATA_DIR, 'cache.json');
 
 const SHEET_ID = process.env.SHEET_ID || '1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw';
-const SHEET_GID = process.env.SHEET_GID || '1931060032'; // "Champions M-D" tab
-const SHEET_CSV = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${SHEET_GID}`;
-const SHEET_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${SHEET_GID}`;
+// Optional regex: only scrape tabs whose name matches (e.g. TABS="Champions").
+const TABS = process.env.TABS ? new RegExp(process.env.TABS, 'i') : null;
+const SKIP_TABS = /featured/i;
+const sheetCSV = (gid) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${gid}`;
+const sheetURL = (gid) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${gid}`;
 const SPRITE_BASE = 'https://play.pokemonshowdown.com/sprites';
 const UA = 'champions-md-teams scraper (+https://github.com)';
 const CONCURRENCY = 8;
@@ -276,8 +281,8 @@ function mapColumns(header) {
     paste: find(/^pokepaste$/i),
     evs: find(/^evs$/i),
     extracted: find(/^extracted/i),
-    replicaStatus: find(/^replica status/i),
-    replicaCode: find(/^replica code/i),
+    replicaStatus: find(/^(replica|rental) status/i),
+    replicaCode: find(/^(replica|rental) code/i),
     event: find(/^tournament/i),
     rank: find(/^rank$/i),
     source: find(/^link to source/i),
@@ -297,8 +302,25 @@ function mapColumns(header) {
   return cols;
 }
 
-async function loadSheet() {
-  const res = await fetchRetry(SHEET_CSV);
+// Tab names + gids, in sheet order, from the public HTML view.
+async function discoverTabs() {
+  const res = await fetchRetry(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/htmlview`);
+  if (!res.ok) throw new Error(`Sheet index HTTP ${res.status}`);
+  const html = await res.text();
+  const tabs = [];
+  for (const m of html.matchAll(/items\.push\(\{name: "((?:[^"\\]|\\.)*)", pageUrl: "[^"]*?gid=(\d+)/g)) {
+    let name = m[1];
+    try { name = JSON.parse(`"${name}"`); } catch { /* keep raw */ }
+    name = clean(name);
+    if (SKIP_TABS.test(name) || (TABS && !TABS.test(name))) continue;
+    tabs.push({ name, gid: m[2], key: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') });
+  }
+  if (!tabs.length) throw new Error('No sheet tabs found');
+  return tabs;
+}
+
+async function loadSheet(gid) {
+  const res = await fetchRetry(sheetCSV(gid));
   if (!res.ok) throw new Error(`Sheet HTTP ${res.status}`);
   const rows = parseCSV(await res.text());
   const hi = rows.findIndex((r) => clean(r[0]).toLowerCase() === 'team id');
@@ -309,7 +331,7 @@ async function loadSheet() {
   for (const r of rows.slice(hi + 1)) {
     const id = clean(r[c.id]);
     if (!/^[A-Z]+\d+$/i.test(id)) continue;
-    const mons = Array.from({ length: 6 }, (_, k) => clean(get(r, c.mons + k))).filter(Boolean);
+    const mons = Array.from({ length: 6 }, (_, k) => dash(get(r, c.mons + k))).filter(Boolean);
     const links = (s) => (clean(s).match(/https?:\/\/[^\s,]+/g) || []);
     teams.push({
       id,
@@ -337,20 +359,78 @@ async function loadSheet() {
 
 // ---------- main ----------
 
+function buildTeam(t, cache) {
+  const p = cache.pastes[pasteId(t.pasteUrl)];
+  // Drop default/empty set fields to keep the per-regulation files small.
+  const sets = (p?.paste ? parsePaste(p.paste) : []).map((x) => {
+    const o = { ...x };
+    for (const k of ['nickname', 'gender', 'item', 'ability', 'nature']) if (!o[k]) delete o[k];
+    if (o.level === 50) delete o.level;
+    if (!Object.keys(o.evs).length) delete o.evs;
+    return o;
+  });
+  const tweets = [...t.sourceUrls, ...t.otherUrls].map(tweetId).filter(Boolean).map((id) => cache.tweets[id]).filter((x) => x?.ok);
+  const videos = [...new Map([...t.videoUrls, ...t.otherUrls, ...t.sourceUrls]
+    .map((u) => [youtubeId(u), u]).filter(([id]) => id)).entries()]
+    .map(([id, u]) => ({ url: u, id, title: cache.videos[id]?.title || '', channel: cache.videos[id]?.channel || '' }));
+  const links = [...new Set([...t.sourceUrls, ...t.videoUrls, ...t.otherUrls])];
+  const items = sets.length ? sets.map((s) => s.item).filter(Boolean) : t.sheetItems;
+  return {
+    id: t.id,
+    n: +t.id.replace(/\D/g, ''),
+    title: t.title,
+    player: t.player,
+    owner: t.owner,
+    date: t.date,
+    event: t.event,
+    rank: t.rank,
+    rankN: rankValue(t.rank),
+    replica: t.replica,
+    replicaCode: t.replica ? t.replicaCode : '',
+    pasteKind: t.pasteKind,
+    hasEVs: t.hasEVs,
+    pasteUrl: t.pasteUrl,
+    pasteTitle: p?.title || '',
+    pasteAuthor: p?.author || '',
+    pasteNotes: p?.notes || '',
+    mons: t.mons,
+    items,
+    sets,
+    tweet: tweets[0] ? { text: tweets[0].text, date: tweets[0].date, likes: tweets[0].likes, name: tweets[0].name, handle: tweets[0].handle, photos: tweets[0].photos } : null,
+    videos,
+    links,
+  };
+}
+
+async function readJSON(path) {
+  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
+}
+
 async function main() {
-  await mkdir(DATA_DIR, { recursive: true });
-  let cache = { pastes: {}, tweets: {}, videos: {}, sprites: {} };
-  try { cache = { ...cache, ...JSON.parse(await readFile(CACHE, 'utf8')) }; } catch { /* first run */ }
-
+  await mkdir(REGS_DIR, { recursive: true });
+  const cache = { pastes: {}, tweets: {}, videos: {}, sprites: {}, ...(await readJSON(CACHE)) };
   const t0 = Date.now();
-  const rows = await loadSheet();
-  console.log(`sheet: ${rows.length} teams`);
-  if (rows.length < 5) throw new Error('Suspiciously few teams — refusing to overwrite data');
 
-  const pasteIds = [...new Set(rows.map((t) => pasteId(t.pasteUrl)).filter(Boolean))];
-  const tweetIds = [...new Set(rows.flatMap((t) => [...t.sourceUrls, ...t.otherUrls].map(tweetId)).filter(Boolean))];
-  const videoIds = [...new Set(rows.flatMap((t) => [...t.videoUrls, ...t.otherUrls, ...t.sourceUrls].map(youtubeId)).filter(Boolean))];
+  const tabs = await discoverTabs();
+  const loaded = [];
+  for (const tab of tabs) {
+    try {
+      const rows = await loadSheet(tab.gid);
+      if (rows.length < 5) { console.warn(`${tab.name}: only ${rows.length} rows — skipped`); continue; }
+      console.log(`${tab.name}: ${rows.length} teams`);
+      loaded.push({ ...tab, rows });
+    } catch (e) {
+      console.warn(`${tab.name}: skipped (${e.message})`);
+    }
+  }
+  if (!loaded.length) throw new Error('No regulation tabs could be read — refusing to overwrite data');
 
+  const all = loaded.flatMap((t) => t.rows);
+  const pasteIds = [...new Set(all.map((t) => pasteId(t.pasteUrl)).filter(Boolean))];
+  const tweetIds = [...new Set(all.flatMap((t) => [...t.sourceUrls, ...t.otherUrls].map(tweetId)).filter(Boolean))];
+  const videoIds = [...new Set(all.flatMap((t) => [...t.videoUrls, ...t.otherUrls, ...t.sourceUrls].map(youtubeId)).filter(Boolean))];
+  // Save progress periodically so an interrupted first run isn't wasted.
+  const saver = setInterval(() => writeFile(CACHE, JSON.stringify(cache)).catch(() => {}), 30000);
   await Promise.all([
     pool(pasteIds, (id) => getPaste(id, cache)),
     pool(tweetIds, (id) => getTweet(id, cache), 4),
@@ -358,65 +438,34 @@ async function main() {
   ]);
   console.log(`sources: ${pasteIds.length} pastes, ${tweetIds.length} tweets, ${videoIds.length} videos`);
 
-  const teams = rows.map((t) => {
-    const p = cache.pastes[pasteId(t.pasteUrl)];
-    const sets = p?.paste ? parsePaste(p.paste) : [];
-    const tweets = [...t.sourceUrls, ...t.otherUrls].map(tweetId).filter(Boolean).map((id) => cache.tweets[id]).filter((x) => x?.ok);
-    const videos = [...t.videoUrls, ...t.otherUrls, ...t.sourceUrls]
-      .map((u) => ({ u, id: youtubeId(u) }))
-      .filter((v) => v.id)
-      .map(({ u, id }) => ({ url: u, id, title: cache.videos[id]?.title || '', channel: cache.videos[id]?.channel || '' }));
-    const links = [...new Set([...t.sourceUrls, ...t.videoUrls, ...t.otherUrls])];
-    const items = sets.length ? sets.map((s) => s.item).filter(Boolean) : t.sheetItems;
-    return {
-      id: t.id,
-      n: +t.id.replace(/\D/g, ''),
-      title: t.title,
-      player: t.player,
-      owner: t.owner,
-      date: t.date,
-      event: t.event,
-      rank: t.rank,
-      rankN: rankValue(t.rank),
-      replica: t.replica,
-      replicaCode: t.replica ? t.replicaCode : '',
-      pasteKind: t.pasteKind,
-      hasEVs: t.hasEVs,
-      pasteUrl: t.pasteUrl,
-      pasteTitle: p?.title || '',
-      pasteAuthor: p?.author || '',
-      pasteNotes: p?.notes || '',
-      mons: t.mons,
-      items,
-      sets,
-      tweet: tweets[0] ? { text: tweets[0].text, date: tweets[0].date, likes: tweets[0].likes, name: tweets[0].name, handle: tweets[0].handle, photos: tweets[0].photos } : null,
-      videos,
-      links,
-    };
-  });
-
-  // Sprites for every species shown in the list or the sets.
-  const names = [...new Set(teams.flatMap((t) => [...t.mons, ...t.sets.map((s) => s.species)]))];
+  const built = loaded.map((tab) => ({ ...tab, teams: tab.rows.map((r) => buildTeam(r, cache)) }));
+  const names = [...new Set(built.flatMap((b) => b.teams.flatMap((t) => [...t.mons, ...t.sets.map((s) => s.species)])))];
   await pool(names, (n) => getSprite(n, cache), 8);
-  const sprites = Object.fromEntries(names.map((n) => [n, cache.sprites[n]?.url || '']));
-
-  // Keep the previous timestamp when nothing changed, so daily runs with no
-  // new teams don't produce a commit.
-  let prev = null;
-  try { prev = JSON.parse(await readFile(OUT, 'utf8')); } catch { /* first run */ }
-  const same = prev && JSON.stringify({ s: prev.sprites, t: prev.teams }) === JSON.stringify({ s: sprites, t: teams });
-  const out = {
-    updated: same ? prev.updated : new Date().toISOString(),
-    sheet: SHEET_URL,
-    count: teams.length,
-    sprites,
-    teams,
-  };
-  await writeFile(OUT, JSON.stringify(out));
+  clearInterval(saver);
   await writeFile(CACHE, JSON.stringify(cache));
-  const failed = teams.filter((t) => t.pasteUrl && !t.sets.length).map((t) => t.id);
-  if (failed.length) console.warn(`teams without parsed sets: ${failed.join(', ')}`);
-  console.log(`wrote ${teams.length} teams in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+  const prevIndex = await readJSON(INDEX);
+  const regs = [];
+  for (const b of built) {
+    const regNames = new Set(b.teams.flatMap((t) => [...t.mons, ...t.sets.map((s) => s.species)]));
+    const sprites = Object.fromEntries([...regNames].sort().map((n) => [n, cache.sprites[n]?.url || '']));
+    const file = join(REGS_DIR, `${b.key}.json`);
+    // Keep the previous timestamp when nothing changed, so daily runs with no
+    // new teams don't produce a commit.
+    const prev = await readJSON(file);
+    const same = prev && JSON.stringify({ s: prev.sprites, t: prev.teams }) === JSON.stringify({ s: sprites, t: b.teams });
+    const updated = same ? prev.updated : new Date().toISOString();
+    if (!same) await writeFile(file, JSON.stringify({ key: b.key, name: b.name, updated, sheet: sheetURL(b.gid), count: b.teams.length, sprites, teams: b.teams }));
+    const dates = b.teams.map((t) => t.date).filter(Boolean).sort();
+    regs.push({ key: b.key, name: b.name, gid: b.gid, sheet: sheetURL(b.gid), count: b.teams.length, updated, first: dates[0] || '', last: dates.at(-1) || '' });
+    const failed = b.teams.filter((t) => t.pasteUrl && !t.sets.length).map((t) => t.id);
+    if (failed.length) console.warn(`${b.name}: ${failed.length} teams without parsed sets (${failed.slice(0, 10).join(', ')}${failed.length > 10 ? '…' : ''})`);
+  }
+  // Keep regs that failed to load this run (transient errors) from the previous index.
+  for (const r of prevIndex?.regs || []) if (!regs.some((x) => x.key === r.key) && tabs.some((t) => t.key === r.key)) regs.push(r);
+  const index = { sheet: `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit`, regs };
+  if (JSON.stringify(index) !== JSON.stringify(prevIndex)) await writeFile(INDEX, JSON.stringify(index, null, 1));
+  console.log(`wrote ${regs.length} regulations, ${built.reduce((a, b) => a + b.teams.length, 0)} teams in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

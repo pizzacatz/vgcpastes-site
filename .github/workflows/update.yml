@@ -33,14 +33,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data
-          git diff --cached --quiet -- data/teams.json && { echo "No team changes"; exit 0; }
+          git diff --cached --quiet -- data/index.json data/regs && { echo "No team changes"; exit 0; }
           git commit -m "data: refresh $(date -u +%Y-%m-%d)"
           git push
       - name: Assemble site
         run: |
           mkdir -p _site/data
           cp index.html app.js style.css _site/
-          cp data/teams.json _site/data/
+          cp -r data/index.json data/regs _site/data/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

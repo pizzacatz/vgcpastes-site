@@ -15,28 +15,51 @@
   const STATS = [['hp', 'HP'], ['atk', 'Atk'], ['def', 'Def'], ['spa', 'SpA'], ['spd', 'SpD'], ['spe', 'Spe']];
   const KIND_LABEL = { mon: 'Pokémon', item: 'Item', move: 'Move', ability: 'Ability', player: 'Player', event: 'Event' };
 
-  let DATA = null, TEAMS = [], SPRITES = {};
+  let INDEX = null, TEAMS = [], SPRITES = {}, bound = false;
+  const regCache = new Map(); // key → Promise<indexed reg data>
   let view = [], shown = 0, io = null;
-  const state = { q: '', f: [], sort: 'new', t: new Set() };
+  const state = { r: '', q: '', f: [], sort: 'new', t: new Set() };
   const suggestMap = new Map(); // "Pokémon: X" → {k, v}
 
   // ---------- load ----------
-  fetch('data/teams.json').then((r) => r.json()).then(init).catch((e) => {
-    $('#list').innerHTML = `<div class="empty">Couldn't load data: ${esc(e.message)}</div>`;
-  });
+  const fail = (e) => { $('#list').innerHTML = `<div class="empty">Couldn't load data: ${esc(e.message)}</div>`; };
+  fetch('data/index.json').then((r) => r.json()).then(init).catch(fail);
 
-  function init(data) {
-    DATA = data; SPRITES = data.sprites || {};
-    TEAMS = data.teams.map(index);
-    $('#count').textContent = `${TEAMS.length} teams`;
-    const d = new Date(data.updated);
-    $('#updated').textContent = `data last changed ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
-    if (data.sheet) $('#sheet-link').href = data.sheet;
-    buildSuggestions();
+  function init(idx) {
+    INDEX = idx;
+    $('#reg').innerHTML = idx.regs.map((r) => `<option value="${esc(r.key)}">${esc(r.name)} (${r.count})</option>`).join('');
     readHash();
     syncControls();
-    apply();
-    bind();
+    loadReg(state.r);
+  }
+
+  function loadReg(key) {
+    if (!regCache.has(key)) {
+      regCache.set(key, fetch(`data/regs/${encodeURIComponent(key)}.json`)
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        .then((d) => { d.teams.forEach(index); return d; })
+        .catch((e) => { regCache.delete(key); throw e; }));
+    }
+    $('#count').textContent = 'Loading…';
+    return regCache.get(key).then((d) => {
+      if (state.r !== key) return; // switched again while loading
+      TEAMS = d.teams; SPRITES = d.sprites || {};
+      document.title = `${d.name} · VGCPastes Team Explorer`;
+      const u = new Date(d.updated);
+      $('#updated').textContent = `${d.name} data last changed ${u.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+      if (d.sheet) $('#sheet-link').href = d.sheet;
+      buildSuggestions();
+      renderChips();
+      apply();
+      if (!bound) { bind(); bound = true; }
+    }).catch(fail);
+  }
+
+  function switchReg(key) {
+    if (key === state.r) return;
+    state.r = key; $('#reg').value = key;
+    writeHash();
+    loadReg(key);
   }
 
   function index(t) {
@@ -69,6 +92,7 @@
       inc('player', t.owner || t.player); inc('event', t.event);
     }
     const opts = [];
+    suggestMap.clear();
     for (const k of ['mon', 'item', 'move', 'ability', 'player', 'event']) {
       for (const [v, n] of [...count[k]].sort((a, b) => b[1] - a[1])) {
         const key = `${KIND_LABEL[k]}: ${v}`;
@@ -82,6 +106,8 @@
   // ---------- state <-> URL ----------
   function readHash() {
     const p = new URLSearchParams(location.hash.slice(1));
+    const r = p.get('r');
+    state.r = INDEX.regs.some((x) => x.key === r) ? r : INDEX.regs[0].key;
     state.q = p.get('q') || '';
     state.sort = p.get('s') || 'new';
     state.t = new Set((p.get('t') || '').split(',').filter(Boolean));
@@ -92,6 +118,7 @@
   }
   function writeHash() {
     const p = new URLSearchParams();
+    if (state.r !== INDEX.regs[0].key) p.set('r', state.r);
     if (state.q) p.set('q', state.q);
     if (state.f.length) p.set('f', state.f.map((f) => (f.ex ? '!' : '') + f.k + ':' + f.v).join('|'));
     if (state.sort !== 'new') p.set('s', state.sort);
@@ -100,6 +127,7 @@
     history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
   }
   function syncControls() {
+    $('#reg').value = state.r;
     $('#q').value = state.q;
     $('#sort').value = state.sort;
     for (const k of ['result', 'replica', 'owner', 'video']) $('#f-' + k).checked = state.t.has(k);
@@ -202,17 +230,20 @@
   }
 
   function setHTML(s) {
+    s.evs ||= {};
     const total = Object.values(s.evs).reduce((a, b) => a + b, 0);
+    // Champions uses Stat Points (≤32 per stat, 66 total); older formats use EVs.
+    const max = total > 66 ? 252 : 32;
     const bars = STATS.map(([k, L]) => {
       const v = s.evs[k] || 0;
-      return `<span>${L}</span><span class="t"><i style="width:${Math.min(100, (v / 32) * 100)}%;background:var(--${k})"></i></span><span class="v">${v || ''}</span>`;
+      return `<span>${L}</span><span class="t"><i style="width:${Math.min(100, (v / max) * 100)}%;background:var(--${k})"></i></span><span class="v">${v || ''}</span>`;
     }).join('');
     return `<div class="set">
   ${spr(s._disp, 'sp')}
   <h3>${s.nickname ? `${esc(s.nickname)} <small>(${esc(s.species)})</small>` : esc(s.species)}${s.gender ? ` <small>${s.gender === 'M' ? '♂' : '♀'}</small>` : ''}</h3>
   <div class="ab">@ <b data-f="item" data-v="${esc(s.item)}">${esc(s.item || '—')}</b><br><b data-f="ability" data-v="${esc(s.ability)}">${esc(s.ability)}</b> · ${natureHTML(s.nature)}${s.tera ? ` · Tera ${esc(s.tera)}` : ''}</div>
   <ul>${s.moves.map((m) => `<li data-f="move" data-v="${esc(m)}" title="Filter by ${esc(m)}">${esc(m)}</li>`).join('')}</ul>
-  ${total ? `<div class="sps" title="Stat Points (${total}/66)">${bars}</div>` : ''}
+  ${total ? `<div class="sps" title="${max === 32 ? `Stat Points (${total}/66)` : `EVs (${total}/510)`}">${bars}</div>` : ''}
 </div>`;
   }
 
@@ -246,8 +277,9 @@
       L.push(s.item ? `${name} @ ${s.item}` : name);
       if (s.ability) L.push(`Ability: ${s.ability}`);
       L.push(`Level: ${s.level || 50}`);
-      const ev = STATS.filter(([k]) => s.evs[k]).map(([k, n]) => `${s.evs[k]} ${n}`).join(' / ');
+      const ev = STATS.filter(([k]) => s.evs?.[k]).map(([k, n]) => `${s.evs[k]} ${n}`).join(' / ');
       if (ev) L.push(`EVs: ${ev}`);
+      if (s.tera) L.push(`Tera Type: ${s.tera}`);
       if (s.nature) L.push(`${s.nature} Nature`);
       if (s.ivs) { const iv = STATS.filter(([k]) => s.ivs[k] !== undefined).map(([k, n]) => `${s.ivs[k]} ${n}`).join(' / '); if (iv) L.push(`IVs: ${iv}`); }
       for (const m of s.moves) L.push(`- ${m}`);
@@ -349,6 +381,10 @@
     });
     io = new IntersectionObserver((es) => { if (es[0].isIntersecting) renderMore(); }, { rootMargin: '1200px' });
     io.observe($('#more'));
-    window.addEventListener('hashchange', () => { readHash(); syncControls(); apply(); });
+    $('#reg').addEventListener('change', (e) => switchReg(e.target.value));
+    window.addEventListener('hashchange', () => {
+      const prev = state.r; readHash(); syncControls();
+      if (state.r !== prev) loadReg(state.r); else apply();
+    });
   }
 })();

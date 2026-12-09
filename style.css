@@ -22,6 +22,7 @@ button { cursor: pointer; }
 h1 { font-size: 17px; margin: 0; white-space: nowrap; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 h1 b { color: var(--accent); }
 .dot { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(var(--accent) 50%, #fff 50%); border: 2px solid #111; }
+.reg { font-weight: 600; padding: 7px 8px; border-radius: 10px; }
 .search { flex: 1; min-width: 240px; }
 #q { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); outline: none; }
 #q:focus { border-color: var(--accent2); }

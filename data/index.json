@@ -1,0 +1,55 @@
+{
+ "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit",
+ "regs": [
+  {
+   "key": "champions-m-d",
+   "name": "Champions M-D",
+   "gid": "1931060032",
+   "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=1931060032",
+   "count": 171,
+   "updated": "2026-12-09T05:14:16.043Z",
+   "first": "2026-12-03",
+   "last": "2026-12-06"
+  },
+  {
+   "key": "champions-m-c",
+   "name": "Champions M-C",
+   "gid": "2001945654",
+   "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=2001945654",
+   "count": 1037,
+   "updated": "2026-12-09T05:14:16.312Z",
+   "first": "2026-09-09",
+   "last": "2026-11-30"
+  },
+  {
+   "key": "champions-m-b",
+   "name": "Champions M-B",
+   "gid": "1458357160",
+   "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=1458357160",
+   "count": 863,
+   "updated": "2026-12-09T05:14:16.963Z",
+   "first": "2025-07-15",
+   "last": "2026-09-11"
+  },
+  {
+   "key": "champions-m-a",
+   "name": "Champions M-A",
+   "gid": "791705272",
+   "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=791705272",
+   "count": 1104,
+   "updated": "2026-12-09T05:14:17.752Z",
+   "first": "2026-04-07",
+   "last": "2026-06-12"
+  },
+  {
+   "key": "sv-regulation-i",
+   "name": "SV Regulation I",
+   "gid": "972834435",
+   "sheet": "https://docs.google.com/spreadsheets/d/1axlwmzPA49rYkqXh7zHvAtSP-TKbM0ijGYBPRflLSWw/edit#gid=972834435",
+   "count": 1215,
+   "updated": "2026-12-09T05:14:18.299Z",
+   "first": "2025-04-11",
+   "last": "2026-04-07"
+  }
+ ]
+}
